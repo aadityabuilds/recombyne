@@ -139,6 +139,7 @@ const SequenceOptimizerModal: React.FC<SequenceOptimizerModalProps> = ({
 
       const result = (await response.json().catch(() => null)) as {
         success?: boolean;
+        fallback?: boolean;
         error?: string;
         details?: string;
         optimized_sequence?: string;
@@ -150,8 +151,11 @@ const SequenceOptimizerModal: React.FC<SequenceOptimizerModalProps> = ({
         throw new Error(result?.error || result?.details || `Optimization failed (${response.status})`);
       }
 
+      const heading = result.fallback
+        ? "**Optimization Skipped (DNAChisel Not Installed)**"
+        : "**Successfully Optimized DNA Sequence**";
       const summary = [
-        "**Successfully Optimized DNA Sequence**",
+        heading,
         formatSummary(result.constraints_summary),
         formatSummary(result.objectives_summary),
         `Sequence length: ${result.optimized_sequence.length} bp`,

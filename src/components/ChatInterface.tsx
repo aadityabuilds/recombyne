@@ -112,7 +112,7 @@ const ChatInterface: React.FC = () => {
     updateEditor(store, "DemoEditor", {
       sequenceData: { ...existing, sequence: optimizedSequence },
     });
-    appendMessage({ text: `Successfully optimized your sequence! ${summary}`, sender: "ai" });
+    appendMessage({ text: summary, sender: "ai" });
   };
 
   const handleSendMessage = async (e: React.FormEvent) => {

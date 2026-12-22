@@ -33,6 +33,20 @@ SPECIES_RE = re.compile(r"^[a-z0-9_]{2,40}$")
 MAX_SEQUENCE_LENGTH = 100_000
 MAX_SPECS = 25
 
+VALID_CONSTRAINT_TYPES = {
+    "AvoidPattern",
+    "EnforceGCContent",
+    "EnforceTranslation",
+    "AvoidChanges",
+    "AvoidMatches",
+    "EnforcePatternOccurence",
+    "AvoidHairpins",
+    "EnforceTerminalGCContent",
+    "AvoidRareCodons",
+}
+
+VALID_OBJECTIVE_TYPES = {"CodonOptimize"}
+
 CONSTRAINT_TYPES = (
     {
         "AvoidPattern": AvoidPattern,
@@ -69,9 +83,9 @@ def _parse_location(raw: Any, seq_len: int) -> Optional[Tuple[int, int]]:
     return (start, end)
 
 
-def create_constraint(spec: Dict[str, Any], seq_len: int):
+def validate_constraint(spec: Dict[str, Any], seq_len: int) -> Tuple[str, Dict[str, Any]]:
     ctype = spec.get("type")
-    if ctype not in CONSTRAINT_TYPES:
+    if not isinstance(ctype, str) or ctype not in VALID_CONSTRAINT_TYPES:
         raise ValueError(f"Unknown constraint type: {ctype}")
 
     kwargs: Dict[str, Any] = {}
@@ -131,12 +145,12 @@ def create_constraint(spec: Dict[str, Any], seq_len: int):
                 raise ValueError("Invalid translation string")
             kwargs["translation"] = spec["translation"]
 
-    return CONSTRAINT_TYPES[ctype](**kwargs)
+    return ctype, kwargs
 
 
-def create_objective(spec: Dict[str, Any], seq_len: int):
+def validate_objective(spec: Dict[str, Any], seq_len: int) -> Optional[Tuple[str, Dict[str, Any]]]:
     otype = spec.get("type")
-    if otype not in OBJECTIVE_TYPES:
+    if not isinstance(otype, str) or otype not in VALID_OBJECTIVE_TYPES:
         raise ValueError(f"Unknown objective type: {otype}")
 
     species = spec.get("species", "e_coli")
@@ -152,7 +166,7 @@ def create_objective(spec: Dict[str, Any], seq_len: int):
             return None
         kwargs["location"] = (start, aligned_end)
 
-    return OBJECTIVE_TYPES[otype](**kwargs)
+    return otype, kwargs
 
 
 def optimize_sequence(
@@ -169,24 +183,30 @@ def optimize_sequence(
     if len(constraints) > MAX_SPECS or len(objectives) > MAX_SPECS:
         return {"success": False, "error": f"At most {MAX_SPECS} constraints/objectives allowed."}
 
-    if not DNACHISEL_AVAILABLE:
-        return {
-            "success": True,
-            "optimized_sequence": seq,
-            "constraints_summary": "DNAChisel not installed - returned original sequence",
-            "objectives_summary": "",
-            "all_constraints_passing": True,
-        }
-
     try:
-        constraint_objs = [create_constraint(c, len(seq)) for c in constraints]
-        objective_objs = [obj for o in objectives if (obj := create_objective(o, len(seq))) is not None]
+        validated_constraints = [validate_constraint(c, len(seq)) for c in constraints]
+        validated_objectives = [
+            obj for o in objectives if (obj := validate_objective(o, len(seq))) is not None
+        ]
 
-        if any(o.get("type") == "CodonOptimize" for o in objectives) and not objective_objs:
+        if any(o.get("type") == "CodonOptimize" for o in objectives) and not validated_objectives:
             return {
                 "success": False,
                 "error": "Selected region is too short for codon optimization (needs at least 3 bp).",
             }
+
+        if not DNACHISEL_AVAILABLE:
+            return {
+                "success": True,
+                "fallback": True,
+                "optimized_sequence": seq,
+                "constraints_summary": "DNAChisel not installed - returned original sequence",
+                "objectives_summary": "",
+                "all_constraints_passing": True,
+            }
+
+        constraint_objs = [CONSTRAINT_TYPES[ctype](**kwargs) for ctype, kwargs in validated_constraints]
+        objective_objs = [OBJECTIVE_TYPES[otype](**kwargs) for otype, kwargs in validated_objectives]
 
         problem_cls = CircularDnaOptimizationProblem if is_circular else DnaOptimizationProblem
         problem = problem_cls(sequence=seq, constraints=constraint_objs, objectives=objective_objs)
@@ -196,6 +216,7 @@ def optimize_sequence(
 
         return {
             "success": True,
+            "fallback": False,
             "optimized_sequence": problem.sequence,
             "constraints_summary": problem.constraints_text_summary(),
             "objectives_summary": problem.objectives_text_summary() if objective_objs else "",

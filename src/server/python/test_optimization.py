@@ -40,12 +40,21 @@ def main() -> None:
     code, res = run_optimizer(
         {
             "sequence": TEST_SEQUENCE,
+            "constraints": [{"type": "EnforceGCContent", "mini": 0.9, "maxi": 0.7, "window": 50}],
+            "objectives": [],
+        }
+    )
+    assert code != 0 and res["success"] is False, f"Invalid GC bounds should fail: {res}"
+
+    code, res = run_optimizer(
+        {
+            "sequence": TEST_SEQUENCE,
             "constraints": [{"type": "AvoidPattern", "pattern": "(a+)+$"}],
             "objectives": [],
         }
     )
-    # In fallback mode (no DNAChisel), pass-through returns success; with DNAChisel it rejects regex.
-    print("All DNA optimization checks passed:", res.get("success"))
+    assert code != 0 and res["success"] is False, f"Invalid regex pattern should fail: {res}"
+    print("All DNA optimization checks passed.")
 
 
 if __name__ == "__main__":

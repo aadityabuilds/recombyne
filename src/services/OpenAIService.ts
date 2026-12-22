@@ -261,7 +261,7 @@ export async function analyzePlasmidWithAI(
     });
     return content;
   } catch (error) {
-    const msg = error instanceof Error ? error.message : "Unexpected error";
+    const msg = (error instanceof Error ? error.message : "Unexpected error").replace(/\.+$/, "");
     return `I'm having trouble processing your request: ${msg}. Please try again.`;
   }
 }

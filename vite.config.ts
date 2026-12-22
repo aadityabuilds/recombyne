@@ -4,6 +4,8 @@ import { defineConfig, loadEnv } from "vite";
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
+  const proxyHost = !env.SERVER_HOST || env.SERVER_HOST === "0.0.0.0" ? "127.0.0.1" : env.SERVER_HOST;
+  const serverPort = env.SERVER_PORT || "3001";
 
   return {
     plugins: [react()],
@@ -24,7 +26,7 @@ export default defineConfig(({ mode }) => {
       port: 3000,
       proxy: {
         "/api": {
-          target: "http://127.0.0.1:3001",
+          target: `http://${proxyHost}:${serverPort}`,
           changeOrigin: true,
         },
       },

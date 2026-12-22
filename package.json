@@ -2,6 +2,9 @@
   "name": "ove-react-demo-repo",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "dependencies": {
     "@teselagen/ove": "^0.8.42",
     "cors": "^2.8.6",

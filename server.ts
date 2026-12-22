@@ -1,37 +1,106 @@
-// Load environment variables
-import 'dotenv/config';
-import * as express from 'express';
-import { Request, Response, NextFunction } from 'express';
-import * as bodyParser from 'body-parser';
-import * as path from 'path';
-import * as cors from 'cors';
-import dnaOptimization from './src/server/api/dna-optimization';
+import "dotenv/config";
+import express, { Request, Response, NextFunction } from "express";
+import cors from "cors";
+import dnaOptimization from "./src/server/api/dna-optimization";
+import { analyzeHandler, entrezHandler } from "./src/server/api/openai";
 
-// Initialize express
 const app = express();
-const PORT = process.env.SERVER_PORT || 3001;
+const PORT = Number(process.env.SERVER_PORT) || 3001;
+const HOST = process.env.SERVER_HOST || "127.0.0.1";
 
-// Enable CORS
-app.use(cors());
+const ALLOWED_ORIGINS = new Set(
+  (process.env.ALLOWED_ORIGINS || "http://localhost:3000,http://127.0.0.1:3000")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean)
+);
 
-// Parse JSON bodies
-app.use(bodyParser.json({ limit: '10mb' }));
-app.use(bodyParser.urlencoded({ extended: true, limit: '10mb' }));
+app.disable("x-powered-by");
 
-// API routes
-app.post('/api/dna-optimization', dnaOptimization);
-
-// Error handling middleware
-app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
-  console.error('Server error:', err);
-  res.status(500).json({
-    error: 'Internal Server Error',
-    details: err.message
-  });
+// Security headers
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Cross-Origin-Resource-Policy", "same-site");
+  next();
 });
 
-// Start the server
-app.listen(PORT, () => {
-  console.log(`API Server running on port ${PORT}`);
-  console.log(`Python path: ${process.env.PYTHONPATH || 'Not set'}`);
+// Strict CORS allowlist
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || ALLOWED_ORIGINS.has(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error("Origin not allowed by CORS"));
+      }
+    },
+    methods: ["GET", "POST", "OPTIONS"],
+  })
+);
+
+app.use(express.json({ limit: "1mb" }));
+
+// Lightweight per-IP rate limiter (30 requests / 60s)
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_REQUESTS = 30;
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+const cleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [ip, bucket] of rateBuckets) {
+    if (bucket.resetAt <= now) rateBuckets.delete(ip);
+  }
+}, RATE_WINDOW_MS);
+cleanupTimer.unref();
+
+app.use("/api", (req: Request, res: Response, next: NextFunction) => {
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  const now = Date.now();
+  const bucket = rateBuckets.get(ip);
+
+  if (!bucket || bucket.resetAt <= now) {
+    rateBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
+    next();
+    return;
+  }
+
+  if (bucket.count >= RATE_MAX_REQUESTS) {
+    res.status(429).json({ error: "Too many requests. Please try again shortly." });
+    return;
+  }
+
+  bucket.count += 1;
+  next();
+});
+
+// Routes
+app.get("/api/health", (_req: Request, res: Response) => {
+  res.json({ status: "ok" });
+});
+app.post("/api/dna-optimization", dnaOptimization);
+app.post("/api/ai/entrez", entrezHandler);
+app.post("/api/ai/analyze", analyzeHandler);
+
+// Safe error handling middleware (no raw stack/internal message leaks)
+app.use((err: Error & { status?: number; type?: string }, _req: Request, res: Response, _next: NextFunction) => {
+  console.error("Server error:", err.message);
+  if (err.message === "Origin not allowed by CORS") {
+    res.status(403).json({ error: "Forbidden origin" });
+    return;
+  }
+  if (err.type === "entity.too.large") {
+    res.status(413).json({ error: "Request payload too large" });
+    return;
+  }
+  if (err instanceof SyntaxError && err.status === 400) {
+    res.status(400).json({ error: "Invalid JSON payload" });
+    return;
+  }
+  res.status(500).json({ error: "Internal Server Error" });
+});
+
+app.listen(PORT, HOST, () => {
+  console.log(`API Server running on http://${HOST}:${PORT}`);
 });

@@ -10,12 +10,28 @@ const app = express();
 const PORT = Number(process.env.SERVER_PORT) || 3001;
 const HOST = process.env.SERVER_HOST || "127.0.0.1";
 
-const ALLOWED_ORIGINS = new Set(
-  (process.env.ALLOWED_ORIGINS || "http://localhost:3000,http://127.0.0.1:3000")
-    .split(",")
-    .map((o) => o.trim())
-    .filter(Boolean)
-);
+const EXPLICIT_ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
+  ? new Set(
+      process.env.ALLOWED_ORIGINS.split(",")
+        .map((o) => o.trim())
+        .filter(Boolean)
+    )
+  : null;
+
+function isAllowedOrigin(origin: string): boolean {
+  if (EXPLICIT_ALLOWED_ORIGINS) {
+    return EXPLICIT_ALLOWED_ORIGINS.has(origin);
+  }
+  try {
+    const parsed = new URL(origin);
+    return (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    );
+  } catch {
+    return false;
+  }
+}
 
 app.disable("x-powered-by");
 
@@ -32,7 +48,7 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || ALLOWED_ORIGINS.has(origin)) {
+      if (!origin || isAllowedOrigin(origin)) {
         callback(null, true);
       } else {
         callback(new Error("Origin not allowed by CORS"));

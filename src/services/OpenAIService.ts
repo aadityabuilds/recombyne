@@ -216,13 +216,16 @@ function buildPlasmidContext(data: PlasmidSummaryData): string {
 
   if (data.sequence) {
     const upper = data.sequence.toUpperCase();
+    const isCircular = data.circular === "Circular";
     const sites: string[] = [];
     for (const [enzyme, site] of COMMON_ENZYMES) {
+      const searchSeq =
+        isCircular && upper.length >= site.length ? upper + upper.slice(0, site.length - 1) : upper;
       const positions: number[] = [];
-      let pos = upper.indexOf(site);
-      while (pos !== -1) {
+      let pos = searchSeq.indexOf(site);
+      while (pos !== -1 && pos < upper.length) {
         positions.push(pos + 1);
-        pos = upper.indexOf(site, pos + 1);
+        pos = searchSeq.indexOf(site, pos + 1);
       }
       if (positions.length > 0) {
         sites.push(`${enzyme} (${site}): ${positions.join(", ")}`);

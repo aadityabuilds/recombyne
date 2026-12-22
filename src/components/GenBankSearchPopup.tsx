@@ -35,6 +35,7 @@ const GenBankSearchPopup: React.FC<GenBankSearchPopupProps> = ({ isOpen, onClose
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasInsertedRef = useRef(false);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -53,6 +54,7 @@ const GenBankSearchPopup: React.FC<GenBankSearchPopupProps> = ({ isOpen, onClose
 
   useEffect(() => {
     if (isOpen) {
+      hasInsertedRef.current = false;
       setMessages([INITIAL_MESSAGE]);
       setInputText("");
       setIsImporting(false);
@@ -75,9 +77,9 @@ const GenBankSearchPopup: React.FC<GenBankSearchPopupProps> = ({ isOpen, onClose
   };
 
   const insertSequenceAtCursor = (sequenceData: GenbankImportResult["sequenceData"]) => {
-    if (isImporting || isProcessing) return;
+    if (isImporting || isProcessing || hasInsertedRef.current) return;
+    hasInsertedRef.current = true;
     setIsImporting(true);
-    setIsProcessing(true);
 
     try {
       const editorState = (
@@ -112,14 +114,13 @@ const GenBankSearchPopup: React.FC<GenBankSearchPopupProps> = ({ isOpen, onClose
       }
       scheduleClose();
     } catch (err) {
+      hasInsertedRef.current = false;
+      setIsImporting(false);
       appendMessage({
         text: `Unable to insert sequence: ${err instanceof Error ? err.message : "Unexpected error"}`,
         sender: "ai",
         isError: true,
       });
-    } finally {
-      setIsProcessing(false);
-      setIsImporting(false);
     }
   };
 

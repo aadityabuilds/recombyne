@@ -1,4 +1,7 @@
 import dotenv from "dotenv";
+const envMode = process.env.NODE_ENV || "development";
+dotenv.config({ path: `.env.${envMode}.local` });
+dotenv.config({ path: `.env.${envMode}` });
 dotenv.config({ path: ".env.local" });
 dotenv.config();
 import express, { Request, Response, NextFunction } from "express";

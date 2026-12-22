@@ -119,5 +119,11 @@ export default function handler(req: Request, res: Response): void {
     }
   });
 
+  child.stdin.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code !== "EPIPE") {
+      console.error("Python optimizer stdin error:", err.message);
+    }
+  });
+
   child.stdin.end(JSON.stringify({ sequence: sequence.toUpperCase(), constraints, objectives, isCircular }));
 }

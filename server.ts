@@ -1,4 +1,6 @@
-import "dotenv/config";
+import dotenv from "dotenv";
+dotenv.config({ path: ".env.local" });
+dotenv.config();
 import express, { Request, Response, NextFunction } from "express";
 import cors from "cors";
 import dnaOptimization from "./src/server/api/dna-optimization";

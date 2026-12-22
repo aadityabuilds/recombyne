@@ -7,8 +7,6 @@ const EDITOR_PROPS = {
   editorName: "DemoEditor",
   isFullscreen: false,
   showMenuBar: true,
-  height: "100%",
-  width: "100%",
   annotationVisibility: {
     features: true,
     parts: true,

@@ -1,353 +1,255 @@
 #!/usr/bin/env python3
-"""
-DNA Sequence Optimization using DNAChisel
-This script takes an input JSON file with sequence and optimization parameters,
-runs DNAChisel optimization, and outputs the results to a JSON file.
-"""
+"""DNA sequence optimization via DNAChisel with strict input validation."""
 
 import json
+import re
 import sys
 import traceback
-from typing import Dict, List, Any, Optional, Union
-import os
+from typing import Any, Dict, List, Optional, Tuple
 
-# Define a flag to track if DNAChisel is available
 DNACHISEL_AVAILABLE = True
-
 try:
     from dnachisel import (
-        DnaOptimizationProblem, CircularDnaOptimizationProblem,
-        AvoidPattern, EnforceGCContent, CodonOptimize, EnforceTranslation,
-        AvoidChanges, AvoidMatches, EnforcePatternOccurence, 
-        AvoidHairpins, EnforceTerminalGCContent, AvoidRareCodons
+        AvoidChanges,
+        AvoidHairpins,
+        AvoidMatches,
+        AvoidPattern,
+        AvoidRareCodons,
+        CircularDnaOptimizationProblem,
+        CodonOptimize,
+        DnaOptimizationProblem,
+        EnforceGCContent,
+        EnforcePatternOccurence,
+        EnforceTerminalGCContent,
+        EnforceTranslation,
     )
 except ImportError:
-    print("WARNING: DNAChisel is not installed. Using fallback mode.")
-    print("For full functionality, install DNAChisel using:")
-    print("pip install dnachisel[reports]")
+    print("WARNING: DNAChisel is not installed; using pass-through fallback.", file=sys.stderr)
     DNACHISEL_AVAILABLE = False
 
-# Map of constraint types to their classes
-CONSTRAINT_TYPES = {
-    "AvoidPattern": AvoidPattern,
-    "EnforceGCContent": EnforceGCContent,
-    "EnforceTranslation": EnforceTranslation,
-    "AvoidChanges": AvoidChanges,
-    "AvoidMatches": AvoidMatches,
-    "EnforcePatternOccurence": EnforcePatternOccurence,
-    "AvoidHairpins": AvoidHairpins,
-    "EnforceTerminalGCContent": EnforceTerminalGCContent,
-    "AvoidRareCodons": AvoidRareCodons
+DNA_RE = re.compile(r"^[ATGCN]+$")
+PATTERN_RE = re.compile(r"^([A-Za-z0-9]+_site|[ATGCNRYSWKMBDHV]{2,50})$")
+SPECIES_RE = re.compile(r"^[a-z0-9_]{2,40}$")
+MAX_SEQUENCE_LENGTH = 100_000
+MAX_SPECS = 25
+
+VALID_CONSTRAINT_TYPES = {
+    "AvoidPattern",
+    "EnforceGCContent",
+    "EnforceTranslation",
+    "AvoidChanges",
+    "AvoidMatches",
+    "EnforcePatternOccurence",
+    "AvoidHairpins",
+    "EnforceTerminalGCContent",
+    "AvoidRareCodons",
 }
 
-# Map of objective types to their classes
-OBJECTIVE_TYPES = {
-    "CodonOptimize": CodonOptimize,
-}
+VALID_OBJECTIVE_TYPES = {"CodonOptimize"}
 
-def create_constraint(constraint_data: Dict[str, Any]):
-    """Create a constraint object from constraint data"""
-    # Make a copy of the data to avoid modifying the original
-    data = constraint_data.copy()
-    constraint_type = data.pop("type")
-    
-    if constraint_type not in CONSTRAINT_TYPES:
-        raise ValueError(f"Unknown constraint type: {constraint_type}")
-    
-    # Handle locations which are typically tuples
-    if "location" in data and isinstance(data["location"], list):
-        data["location"] = tuple(data["location"])
-    
-    # Parameter-specific fixes and validation
-    if constraint_type == "AvoidHairpins":
-        # Handle both stem_size and min_stem_size parameters
-        if "min_stem_size" in data and "stem_size" not in data:
-            print("Warning: Converting parameter 'min_stem_size' to 'stem_size'")
-            data["stem_size"] = data.pop("min_stem_size")
-        
-        # Validate the stem_size parameter is present
-        if "stem_size" not in data:
-            print("Warning: Missing required parameter 'stem_size' for AvoidHairpins")
-            # Set a reasonable default value
-            data["stem_size"] = 6
-    
-    # Convert numeric string parameters to proper types if needed
-    for param, value in list(data.items()):
-        if isinstance(value, str) and value.replace('.', '', 1).isdigit():
-            # Try to convert the string to an appropriate numeric type
-            try:
-                if '.' in value:
-                    data[param] = float(value)
-                else:
-                    data[param] = int(value)
-                print(f"Converted parameter '{param}' from string to numeric: {value} -> {data[param]}")
-            except ValueError:
-                # Keep as string if conversion fails
-                pass
-    
-    # Add additional debugging
-    print(f"Creating constraint {constraint_type} with parameters: {data}")
-    
-    try:
-        return CONSTRAINT_TYPES[constraint_type](**data)
-    except Exception as e:
-        error_msg = f"Error creating constraint {constraint_type}: {str(e)}"
-        print(error_msg)
-        # Try to provide helpful error information
-        import inspect
-        param_names = list(inspect.signature(CONSTRAINT_TYPES[constraint_type].__init__).parameters.keys())[1:]
-        print(f"Expected parameters for {constraint_type}: {param_names}")
-        print(f"Provided parameters: {list(data.keys())}")
-        
-        # Create a more user-friendly error message
-        raise ValueError(f"Failed to create constraint {constraint_type}: {str(e)}")
+CONSTRAINT_TYPES = (
+    {
+        "AvoidPattern": AvoidPattern,
+        "EnforceGCContent": EnforceGCContent,
+        "EnforceTranslation": EnforceTranslation,
+        "AvoidChanges": AvoidChanges,
+        "AvoidMatches": AvoidMatches,
+        "EnforcePatternOccurence": EnforcePatternOccurence,
+        "AvoidHairpins": AvoidHairpins,
+        "EnforceTerminalGCContent": EnforceTerminalGCContent,
+        "AvoidRareCodons": AvoidRareCodons,
+    }
+    if DNACHISEL_AVAILABLE
+    else {}
+)
 
-def create_objective(objective_data: Dict[str, Any]):
-    """Create an objective object from objective data"""
-    # Make a copy of the data to avoid modifying the original
-    data = objective_data.copy()
-    objective_type = data.pop("type")
-    
-    if objective_type not in OBJECTIVE_TYPES:
-        raise ValueError(f"Unknown objective type: {objective_type}")
-    
-    # Handle locations which are typically tuples
-    if "location" in data and isinstance(data["location"], list):
-        data["location"] = tuple(data["location"])
-    
-    # Parameter-specific fixes for CodonOptimize
-    if objective_type == "CodonOptimize":
-        # Make sure species parameter exists and is valid
-        if "species" not in data:
-            print("Warning: Missing 'species' parameter for CodonOptimize, defaulting to 'e_coli'")
-            data["species"] = "e_coli"
-        
-        # Adjust the location to ensure it's divisible by 3 for codon optimization
-        if "location" in data:
-            start, end = data["location"]
-            length = end - start
-            if length % 3 != 0:
-                # Adjust the end to make the length divisible by 3
-                adjusted_end = start + (length - (length % 3))
-                if adjusted_end > start:  # Ensure we have a valid range
-                    print(f"Warning: Adjusting CodonOptimize location from {data['location']} to ({start}, {adjusted_end}) to ensure length is divisible by 3")
-                    data["location"] = (start, adjusted_end)
-                else:
-                    print(f"Warning: CodonOptimize location {data['location']} is too short for codon optimization. Removing objective.")
-                    return None
-    
-    # Convert numeric string parameters to proper types if needed
-    for param, value in list(data.items()):
-        if isinstance(value, str) and value.replace('.', '', 1).isdigit():
-            # Try to convert the string to an appropriate numeric type
-            try:
-                if '.' in value:
-                    data[param] = float(value)
-                else:
-                    data[param] = int(value)
-                print(f"Converted parameter '{param}' from string to numeric: {value} -> {data[param]}")
-            except ValueError:
-                # Keep as string if conversion fails
-                pass
-    
-    # Add additional debugging
-    print(f"Creating objective {objective_type} with parameters: {data}")
-    
-    try:
-        return OBJECTIVE_TYPES[objective_type](**data)
-    except Exception as e:
-        error_msg = f"Error creating objective {objective_type}: {str(e)}"
-        print(error_msg)
-        # Try to provide helpful error information
-        import inspect
-        param_names = list(inspect.signature(OBJECTIVE_TYPES[objective_type].__init__).parameters.keys())[1:]
-        print(f"Expected parameters for {objective_type}: {param_names}")
-        print(f"Provided parameters: {list(data.keys())}")
-        
-        # Create a more user-friendly error message
-        raise ValueError(f"Failed to create objective {objective_type}: {str(e)}")
+OBJECTIVE_TYPES = {"CodonOptimize": CodonOptimize} if DNACHISEL_AVAILABLE else {}
+
+
+def _to_number(value: Any, kind: type) -> Any:
+    if isinstance(value, bool):
+        raise ValueError("Boolean is not a valid numeric parameter")
+    return kind(value)
+
+
+def _parse_location(raw: Any, seq_len: int) -> Optional[Tuple[int, int]]:
+    if raw is None:
+        return None
+    if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+        raise ValueError("location must be a 2-element [start, end] array")
+    start, end = _to_number(raw[0], int), _to_number(raw[1], int)
+    if start < 0 or end > seq_len or start >= end:
+        raise ValueError(f"Invalid location [{start}, {end}] for sequence of length {seq_len}")
+    return (start, end)
+
+
+def validate_constraint(spec: Dict[str, Any], seq_len: int) -> Tuple[str, Dict[str, Any]]:
+    ctype = spec.get("type")
+    if not isinstance(ctype, str) or ctype not in VALID_CONSTRAINT_TYPES:
+        raise ValueError(f"Unknown constraint type: {ctype}")
+
+    kwargs: Dict[str, Any] = {}
+    loc = _parse_location(spec.get("location"), seq_len)
+    if loc is not None:
+        kwargs["location"] = loc
+
+    if ctype in ("EnforceGCContent", "EnforceTerminalGCContent"):
+        mini = _to_number(spec.get("mini", 0.3), float)
+        maxi = _to_number(spec.get("maxi", 0.7), float)
+        window = _to_number(spec.get("window", 50), int)
+        if not (0.0 <= mini <= maxi <= 1.0):
+            raise ValueError("GC bounds must satisfy 0 <= mini <= maxi <= 1")
+        if not (1 <= window <= 10_000):
+            raise ValueError("window must be between 1 and 10000")
+        kwargs.update({"mini": mini, "maxi": maxi, "window": window})
+
+    elif ctype in ("AvoidPattern", "EnforcePatternOccurence"):
+        pattern = spec.get("pattern")
+        if not isinstance(pattern, str) or not PATTERN_RE.match(pattern):
+            raise ValueError("Invalid pattern; expected a restriction site name or IUPAC motif")
+        kwargs["pattern"] = pattern
+        if ctype == "EnforcePatternOccurence" and "occurences" in spec:
+            occ = _to_number(spec["occurences"], int)
+            if not (0 <= occ <= 100):
+                raise ValueError("occurences must be between 0 and 100")
+            kwargs["occurences"] = occ
+
+    elif ctype == "AvoidHairpins":
+        stem_raw = spec.get("stem_size", spec.get("min_stem_size", 6))
+        stem_size = _to_number(stem_raw, int)
+        hairpin_window = _to_number(spec.get("hairpin_window", 200), int)
+        if not (3 <= stem_size <= 50):
+            raise ValueError("stem_size must be between 3 and 50")
+        if not (10 <= hairpin_window <= 5000):
+            raise ValueError("hairpin_window must be between 10 and 5000")
+        kwargs.update({"stem_size": stem_size, "hairpin_window": hairpin_window})
+
+    elif ctype == "AvoidRareCodons":
+        species = spec.get("species", "e_coli")
+        if not isinstance(species, str) or not SPECIES_RE.match(species):
+            raise ValueError("Invalid species identifier")
+        threshold = _to_number(spec.get("threshold", 0.1), float)
+        if not (0.0 <= threshold <= 1.0):
+            raise ValueError("threshold must be between 0 and 1")
+        kwargs.update({"species": species, "min_frequency": threshold})
+
+    elif ctype == "AvoidMatches":
+        seqs = spec.get("matches_sequences")
+        if not isinstance(seqs, list) or len(seqs) > 20 or not all(isinstance(s, str) and DNA_RE.match(s.upper()) for s in seqs):
+            raise ValueError("matches_sequences must be a list of up to 20 DNA strings")
+        kwargs["matches_sequences"] = [s.upper() for s in seqs]
+
+    elif ctype == "EnforceTranslation":
+        if "translation" in spec:
+            if not isinstance(spec["translation"], str) or len(spec["translation"]) > MAX_SEQUENCE_LENGTH:
+                raise ValueError("Invalid translation string")
+            kwargs["translation"] = spec["translation"]
+
+    return ctype, kwargs
+
+
+def validate_objective(spec: Dict[str, Any], seq_len: int) -> Optional[Tuple[str, Dict[str, Any]]]:
+    otype = spec.get("type")
+    if not isinstance(otype, str) or otype not in VALID_OBJECTIVE_TYPES:
+        raise ValueError(f"Unknown objective type: {otype}")
+
+    species = spec.get("species", "e_coli")
+    if not isinstance(species, str) or not SPECIES_RE.match(species):
+        raise ValueError("Invalid species identifier")
+
+    kwargs: Dict[str, Any] = {"species": species}
+    loc = _parse_location(spec.get("location"), seq_len)
+    if loc is not None:
+        start, end = loc
+        aligned_end = start + ((end - start) // 3) * 3
+        if aligned_end <= start:
+            return None
+        kwargs["location"] = (start, aligned_end)
+
+    return otype, kwargs
+
 
 def optimize_sequence(
     sequence: str,
     constraints: List[Dict[str, Any]],
     objectives: List[Dict[str, Any]],
-    is_circular: bool = False
+    is_circular: bool = False,
 ) -> Dict[str, Any]:
-    """
-    Optimize a DNA sequence using DNAChisel
-    
-    Args:
-        sequence: The DNA sequence to optimize
-        constraints: List of constraint specifications
-        objectives: List of objective specifications
-        is_circular: Whether the sequence is circular
-    
-    Returns:
-        Dictionary with optimization results
-    """
-    # Check if DNAChisel is available
-    if not DNACHISEL_AVAILABLE:
-        print("DNAChisel not available - returning original sequence")
-        return {
-            "success": True,
-            "optimized_sequence": sequence,
-            "constraints_summary": "DNAChisel not available - no constraints applied",
-            "objectives_summary": "DNAChisel not available - no objectives applied",
-            "all_constraints_passing": True
-        }
+    if not isinstance(sequence, str) or not sequence:
+        return {"success": False, "error": "Sequence is required."}
+    seq = sequence.upper()
+    if len(seq) > MAX_SEQUENCE_LENGTH or not DNA_RE.match(seq):
+        return {"success": False, "error": "Invalid DNA sequence."}
+    if len(constraints) > MAX_SPECS or len(objectives) > MAX_SPECS:
+        return {"success": False, "error": f"At most {MAX_SPECS} constraints/objectives allowed."}
+
     try:
-        # Create constraint and objective objects
-        constraint_objects = [create_constraint(c) for c in constraints]
-        
-        # Filter None values that might be returned if an objective is invalid
-        objective_objects = []
-        for o in objectives:
-            obj = create_objective(o)
-            if obj is not None:
-                objective_objects.append(obj)
-        
-        # If we have CodonOptimize objectives but couldn't create any valid ones, return error
-        has_codon_optimize_request = any(o["type"] == "CodonOptimize" for o in objectives)
-        has_valid_codon_optimize = False
-        
-        # Check if any of the created objectives are CodonOptimize
-        for obj in objective_objects:
-            obj_class_name = obj.__class__.__name__
-            if obj_class_name == "CodonOptimize":
-                has_valid_codon_optimize = True
-                break
-        
-        if has_codon_optimize_request and not has_valid_codon_optimize and len(objective_objects) < len(objectives):
+        validated_constraints = [validate_constraint(c, len(seq)) for c in constraints]
+        validated_objectives = [
+            obj for o in objectives if (obj := validate_objective(o, len(seq))) is not None
+        ]
+
+        if any(o.get("type") == "CodonOptimize" for o in objectives) and not validated_objectives:
             return {
                 "success": False,
-                "error": "Failed to create valid CodonOptimize objectives. Sequence length must be divisible by 3 for codon optimization.",
-                "traceback": "Adjusted sequence length would be invalid or too short."
+                "error": "Selected region is too short for codon optimization (needs at least 3 bp).",
             }
-        
-        # Create the optimization problem
-        if is_circular:
-            problem = CircularDnaOptimizationProblem(
-                sequence=sequence,
-                constraints=constraint_objects,
-                objectives=objective_objects
-            )
-        else:
-            problem = DnaOptimizationProblem(
-                sequence=sequence,
-                constraints=constraint_objects,
-                objectives=objective_objects
-            )
-        
-        # Solve the constraints
+
+        if not DNACHISEL_AVAILABLE:
+            return {
+                "success": True,
+                "fallback": True,
+                "optimized_sequence": seq,
+                "constraints_summary": "DNAChisel not installed - returned original sequence",
+                "objectives_summary": "",
+                "all_constraints_passing": True,
+            }
+
+        constraint_objs = [CONSTRAINT_TYPES[ctype](**kwargs) for ctype, kwargs in validated_constraints]
+        objective_objs = [OBJECTIVE_TYPES[otype](**kwargs) for otype, kwargs in validated_objectives]
+
+        problem_cls = CircularDnaOptimizationProblem if is_circular else DnaOptimizationProblem
+        problem = problem_cls(sequence=seq, constraints=constraint_objs, objectives=objective_objs)
         problem.resolve_constraints()
-        
-        # Optimize with respect to objectives
-        if objective_objects:
+        if objective_objs:
             problem.optimize()
-        
-        # Get optimization reports
-        constraints_text = problem.constraints_text_summary()
-        objectives_text = problem.objectives_text_summary() if objective_objects else ""
-        
-        # Create result
-        result = {
+
+        return {
             "success": True,
+            "fallback": False,
             "optimized_sequence": problem.sequence,
-            "constraints_summary": constraints_text,
-            "objectives_summary": objectives_text,
+            "constraints_summary": problem.constraints_text_summary(),
+            "objectives_summary": problem.objectives_text_summary() if objective_objs else "",
             "all_constraints_passing": problem.all_constraints_pass(),
         }
-        
-        return result
-    
-    except Exception as e:
-        return {
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }
+    except Exception as exc:
+        print(traceback.format_exc(), file=sys.stderr)
+        return {"success": False, "error": str(exc)}
 
-def main():
-    """Main function to run optimization from command line"""
-    # Print debugging information
-    print(f"Python version: {sys.version}")
-    print(f"Command line arguments: {sys.argv}")
-    
-    if len(sys.argv) != 3:
-        print("Usage: python dna_optimization.py input.json output.json")
-        sys.exit(1)
-    
-    input_file = sys.argv[1]
-    output_file = sys.argv[2]
-    
+
+def main() -> None:
     try:
-        # Verify input file exists
-        if not os.path.exists(input_file):
-            print(f"Error: Input file does not exist: {input_file}")
-            sys.exit(1)
-            
-        print(f"Reading input file: {input_file}")
-        
-        # Read input data
-        with open(input_file, 'r') as f:
-            input_content = f.read()
-            print(f"Input file content length: {len(input_content)}")
-            if not input_content.strip():
-                print("Error: Input file is empty")
-                sys.exit(1)
-            input_data = json.loads(input_content)
-        
-        # Extract parameters
-        sequence = input_data.get("sequence", "")
-        constraints = input_data.get("constraints", [])
-        objectives = input_data.get("objectives", [])
-        is_circular = input_data.get("isCircular", False)
-        
-        print(f"Sequence length: {len(sequence)}")
-        print(f"Constraints: {len(constraints)}")
-        print(f"Objectives: {len(objectives)}")
-        print(f"Is circular: {is_circular}")
-        
-        # Run optimization
-        print("Running sequence optimization...")
-        result = optimize_sequence(sequence, constraints, objectives, is_circular)
-        print("Optimization completed.")
-        
-        # Write output
-        print(f"Writing output to: {output_file}")
-        with open(output_file, 'w') as f:
-            output_json = json.dumps(result, indent=2)
-            f.write(output_json)
-        
-        # Verify output was written correctly
-        if os.path.exists(output_file):
-            print(f"Output file created successfully: {output_file}")
-            print(f"Output file size: {os.path.getsize(output_file)} bytes")
-        else:
-            print(f"Error: Failed to create output file: {output_file}")
-        
-        sys.exit(0)
-    
-    except Exception as e:
-        print(f"Error in main function: {str(e)}")
-        print(traceback.format_exc())
-        
-        error_result = {
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }
-        
-        try:
-            print(f"Writing error to output file: {output_file}")
-            with open(output_file, 'w') as f:
-                output_json = json.dumps(error_result, indent=2)
-                f.write(output_json)
-            print(f"Error written to: {output_file}")
-        except Exception as write_error:
-            print(f"Failed to write error output: {str(write_error)}")
-        
-        sys.exit(1)
+        raw = open(sys.argv[1], "r", encoding="utf-8").read() if len(sys.argv) == 3 else sys.stdin.read()
+        data = json.loads(raw)
+        result = optimize_sequence(
+            sequence=data.get("sequence", ""),
+            constraints=data.get("constraints", []),
+            objectives=data.get("objectives", []),
+            is_circular=bool(data.get("isCircular", False)),
+        )
+    except Exception as exc:
+        print(traceback.format_exc(), file=sys.stderr)
+        result = {"success": False, "error": str(exc)}
+
+    encoded = json.dumps(result)
+    if len(sys.argv) == 3:
+        with open(sys.argv[2], "w", encoding="utf-8") as f:
+            f.write(encoded)
+    else:
+        sys.stdout.write(encoded)
+
+    sys.exit(0 if result.get("success") else 1)
+
 
 if __name__ == "__main__":
     main()

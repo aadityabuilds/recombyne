@@ -1,12 +1,41 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from "react";
 import { Editor, updateEditor } from "@teselagen/ove";
 import store from "../store";
-import PlasmidSelectorModal from './PlasmidSelectorModal';
-import './EditorPane.css';
+import "./EditorPane.css";
 
-const EditorPane = () => {
-  const [showPlasmidSelector, setShowPlasmidSelector] = useState(false);
+const EDITOR_PROPS = {
+  editorName: "DemoEditor",
+  isFullscreen: false,
+  showMenuBar: true,
+  annotationVisibility: {
+    features: true,
+    parts: true,
+    primers: true,
+    translations: true,
+    orfs: true,
+    cutsites: true,
+    axis: true,
+  },
+  annotationLabelVisibility: {
+    features: true,
+    parts: true,
+    primers: true,
+  },
+  colors: {
+    primaryColor: "#0F518A",
+    secondaryColor: "#2E8BC0",
+    warningColor: "#FF6347",
+    reverseSequenceColor: "#FF5722",
+    forwardSequenceColor: "#107A40",
+    promoter: "#FFB347",
+    CDS: "#3FB75C",
+    terminator: "#FF3855",
+    regulatory: "#A67AC5",
+  },
+  panelsShown: ["circular", "sequence", "properties"],
+};
 
+const EditorPane: React.FC = () => {
   useEffect(() => {
     updateEditor(store, "DemoEditor", {
       sequenceData: {
@@ -14,58 +43,16 @@ const EditorPane = () => {
         sequence: "",
         features: [],
         primers: [],
-        parts: []
-      }
+        parts: [],
+      },
     });
   }, []);
 
-  // Configure editor properties
-  const editorProps = {
-    editorName: "DemoEditor",
-    isFullscreen: false, // Important! Changed from true to false for split pane
-    showMenuBar: true,
-    height: "100%", // Take up all available height in the right pane
-    width: "100%", // Take up all available width in the right pane
-    annotationVisibility: {
-      features: true,
-      parts: true,
-      primers: true,
-      translations: true,
-      orfs: true,
-      cutsites: true,
-      axis: true
-    },
-    annotationLabelVisibility: {
-      features: true,
-      parts: true,
-      primers: true
-    },
-    colors: {
-      primaryColor: "#0F518A",
-      secondaryColor: "#2E8BC0",
-      warningColor: "#FF6347",
-      reverseSequenceColor: "#FF5722",
-      forwardSequenceColor: "#107A40",
-      promoter: "#FFB347",
-      CDS: "#3FB75C",
-      terminator: "#FF3855",
-      regulatory: "#A67AC5"
-    },
-    // For v0.3.48, use simple panels configuration
-    // Stack panels vertically by default
-    panelsShown: ["circular", "sequence", "properties"]
-  };
-
   return (
     <div className="editor-pane">
-      <Editor {...editorProps} />
-      
-      <PlasmidSelectorModal 
-        isOpen={showPlasmidSelector} 
-        onClose={() => setShowPlasmidSelector(false)} 
-      />
+      <Editor {...EDITOR_PROPS} />
     </div>
   );
 };
 
-export default EditorPane; 
+export default EditorPane;

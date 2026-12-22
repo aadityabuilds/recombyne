@@ -1,194 +1,115 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import './SplitPane.css';
+import React, { useState, useRef, useEffect } from "react";
+import "./SplitPane.css";
 
-const SplitPane = ({ left, right }) => {
-  const [splitPosition, setSplitPosition] = useState(30); // Default 30% for left pane
-  const [isChatCollapsed, setIsChatCollapsed] = useState(false);
-  const splitContainerRef = useRef(null);
-  const dividerRef = useRef(null);
+interface SplitPaneProps {
+  left: React.ReactNode;
+  right: React.ReactNode;
+}
+
+const SplitPane: React.FC<SplitPaneProps> = ({ left, right }) => {
+  const [splitPosition, setSplitPosition] = useState(30);
+  const [isChatCollapsed, setIsChatCollapsed] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
-  // Store the last valid split position before collapse
+  const splitContainerRef = useRef<HTMLDivElement>(null);
   const lastValidSplitPosition = useRef(30);
-  
-  // Optimize the mouse move handler with RAF for better performance
-  const handleMouseMove = useCallback((e) => {
-    if (!isDragging || !splitContainerRef.current) return;
-    
-    // Use requestAnimationFrame to optimize performance
-    requestAnimationFrame(() => {
-      if (!splitContainerRef.current) return;
-      
-      const containerRect = splitContainerRef.current.getBoundingClientRect();
-      const containerWidth = containerRect.width;
-      const mousePosition = e.clientX - containerRect.left;
-      
-      // Calculate percentage (constrained between 15% and 60%)
-      const newSplitPosition = Math.min(
-        Math.max((mousePosition / containerWidth) * 100, 15),
-        60
-      );
-      
-      // Round to 2 decimal places to avoid excessive re-renders from tiny changes
-      const roundedPosition = Math.round(newSplitPosition * 100) / 100;
-      lastValidSplitPosition.current = roundedPosition;
-      setSplitPosition(roundedPosition);
-    });
+  const rafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!isDragging) return;
+
+    const updateFromClientX = (clientX: number) => {
+      if (rafRef.current !== null) return;
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        const container = splitContainerRef.current;
+        if (!container) return;
+        const rect = container.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const pct = Math.min(Math.max(((clientX - rect.left) / rect.width) * 100, 15), 60);
+        const rounded = Math.round(pct * 100) / 100;
+        lastValidSplitPosition.current = rounded;
+        setSplitPosition(rounded);
+      });
+    };
+
+    const onMouseMove = (e: MouseEvent) => updateFromClientX(e.clientX);
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 1) updateFromClientX(e.touches[0].clientX);
+    };
+    const onEnd = () => setIsDragging(false);
+
+    document.addEventListener("mousemove", onMouseMove);
+    document.addEventListener("mouseup", onEnd);
+    document.addEventListener("touchmove", onTouchMove, { passive: true });
+    document.addEventListener("touchend", onEnd);
+
+    return () => {
+      document.removeEventListener("mousemove", onMouseMove);
+      document.removeEventListener("mouseup", onEnd);
+      document.removeEventListener("touchmove", onTouchMove);
+      document.removeEventListener("touchend", onEnd);
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
   }, [isDragging]);
 
-  const handleMouseUp = useCallback(() => {
-    setIsDragging(false);
-    document.removeEventListener('mousemove', handleMouseMove);
-    document.removeEventListener('mouseup', handleMouseUp);
-    document.removeEventListener('touchmove', handleTouchMove);
-    document.removeEventListener('touchend', handleMouseUp);
-    
-    // Re-enable transitions after dragging stops
-    const leftPane = document.querySelector('.split-pane-left');
-    const rightPane = document.querySelector('.split-pane-right');
-    if (leftPane) leftPane.style.transition = '';
-    if (rightPane) rightPane.style.transition = '';
-  }, [handleMouseMove]);
-  
-  // Add touch support
-  const handleTouchMove = useCallback((e) => {
-    if (e.touches.length === 1) {
-      const touch = e.touches[0];
-      handleMouseMove({
-        clientX: touch.clientX,
-        preventDefault: () => e.preventDefault()
+  useEffect(() => {
+    const handleChatToggle = (event: Event) => {
+      const collapsed = (event as CustomEvent<{ isCollapsed?: boolean }>).detail?.isCollapsed;
+      if (typeof collapsed !== "boolean") return;
+      setIsChatCollapsed((prev) => {
+        if (!collapsed && prev) setSplitPosition(lastValidSplitPosition.current);
+        return collapsed;
       });
-    }
-  }, [handleMouseMove]);
+    };
 
-  const handleMouseDown = useCallback((e) => {
+    window.addEventListener("chat-toggled", handleChatToggle);
+    return () => window.removeEventListener("chat-toggled", handleChatToggle);
+  }, []);
+
+  const startDrag = (e: React.MouseEvent | React.TouchEvent) => {
     e.preventDefault();
-    
-    // Disable transitions during dragging for better performance
-    const leftPane = document.querySelector('.split-pane-left');
-    const rightPane = document.querySelector('.split-pane-right');
-    if (leftPane) leftPane.style.transition = 'none';
-    if (rightPane) rightPane.style.transition = 'none';
-    
     setIsDragging(true);
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleMouseUp);
-    document.addEventListener('touchmove', handleTouchMove);
-    document.addEventListener('touchend', handleMouseUp);
-  }, [handleMouseMove, handleMouseUp, handleTouchMove]);
-
-  // Set up and clean up event listeners
-  useEffect(() => {
-    const currentDivider = dividerRef.current;
-    
-    if (currentDivider) {
-      currentDivider.addEventListener('mousedown', handleMouseDown);
-      currentDivider.addEventListener('touchstart', handleMouseDown);
-    }
-    
-    return () => {
-      if (currentDivider) {
-        currentDivider.removeEventListener('mousedown', handleMouseDown);
-        currentDivider.removeEventListener('touchstart', handleMouseDown);
-      }
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleMouseUp);
-      document.removeEventListener('touchmove', handleTouchMove);
-      document.removeEventListener('touchend', handleMouseUp);
-    };
-  }, [handleMouseDown, handleMouseMove, handleMouseUp, handleTouchMove]);
-
-  // More efficient listener for chat collapse state
-  useEffect(() => {
-    // Function to check if chat is collapsed
-    const checkChatCollapsed = () => {
-      const chatContainer = document.querySelector('.chat-container');
-      if (chatContainer) {
-        const isCollapsed = chatContainer.classList.contains('collapsed');
-        if (isCollapsed !== isChatCollapsed) {
-          setIsChatCollapsed(isCollapsed);
-          
-          // When expanding, restore the last valid position
-          if (!isCollapsed && isChatCollapsed) {
-            setSplitPosition(lastValidSplitPosition.current);
-          }
-          
-          // When collapsing, save the current position
-          if (isCollapsed && !isChatCollapsed) {
-            lastValidSplitPosition.current = splitPosition;
-          }
-        }
-      }
-    };
-
-    // Listen for direct chat-toggled event
-    const handleChatToggle = (event) => {
-      // Extract the collapsed state from the event detail
-      const isCollapsed = event.detail?.isCollapsed;
-      
-      // If we have explicit state from the event, use it
-      if (typeof isCollapsed === 'boolean') {
-        setIsChatCollapsed(isCollapsed);
-        
-        // When expanding, restore the last valid position
-        if (!isCollapsed && isChatCollapsed) {
-          setSplitPosition(lastValidSplitPosition.current);
-        }
-        
-        // When collapsing, save the current position and force editor to expand
-        if (isCollapsed && !isChatCollapsed) {
-          lastValidSplitPosition.current = splitPosition;
-        }
-      } else {
-        // Fallback to checking the DOM if event doesn't have explicit state
-        checkChatCollapsed();
-      }
-    };
-    
-    window.addEventListener('chat-toggled', handleChatToggle);
-    
-    // Initial check
-    checkChatCollapsed();
-    
-    return () => {
-      window.removeEventListener('chat-toggled', handleChatToggle);
-    };
-  }, [isChatCollapsed, splitPosition]);
+  };
 
   return (
-    <div 
-      className={`split-pane-container ${isDragging ? 'dragging' : ''} ${isChatCollapsed ? 'chat-collapsed' : ''}`} 
+    <div
+      className={`split-pane-container ${isDragging ? "dragging" : ""} ${isChatCollapsed ? "chat-collapsed" : ""}`}
       ref={splitContainerRef}
     >
-      <div 
+      <div
         className="split-pane-left"
-        style={{ 
-          width: isChatCollapsed ? '0%' : `${splitPosition}%`,
-          transition: isDragging ? 'none' : 'width 0.3s ease-in-out',
-          overflow: 'hidden',
+        style={{
+          width: isChatCollapsed ? "0%" : `${splitPosition}%`,
+          transition: isDragging ? "none" : "width 0.3s ease-in-out",
+          overflow: "hidden",
           flexShrink: isChatCollapsed ? 1 : 0,
           flexGrow: 0,
-          opacity: isChatCollapsed ? 0 : 1
+          opacity: isChatCollapsed ? 0 : 1,
         }}
       >
         {left}
       </div>
-      
-      <div 
+
+      <div
         className="split-pane-divider"
-        ref={dividerRef}
-        style={{ 
-          display: isChatCollapsed ? 'none' : 'block',
-          width: isChatCollapsed ? '0px' : '6px'
+        onMouseDown={startDrag}
+        onTouchStart={startDrag}
+        style={{
+          display: isChatCollapsed ? "none" : "block",
+          width: isChatCollapsed ? "0px" : "6px",
         }}
       />
-      
-      <div 
+
+      <div
         className="split-pane-right"
-        style={{ 
-          width: isChatCollapsed ? '100%' : `calc(100% - ${splitPosition}% - 6px)`,
-          transition: isDragging ? 'none' : 'width 0.3s ease-in-out',
+        style={{
+          width: isChatCollapsed ? "100%" : `calc(100% - ${splitPosition}% - 6px)`,
+          transition: isDragging ? "none" : "width 0.3s ease-in-out",
           flexGrow: 1,
-          flexShrink: 0
+          flexShrink: 0,
         }}
       >
         {right}
@@ -197,4 +118,4 @@ const SplitPane = ({ left, right }) => {
   );
 };
 
-export default SplitPane; 
+export default SplitPane;

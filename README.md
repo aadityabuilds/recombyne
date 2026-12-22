@@ -36,8 +36,8 @@ We are grateful to the maintainers and contributors of these projects for making
 
 ### Prerequisites
 
-- Node.js (v18 or higher)
-- npm or yarn package manager
+- Node.js (v20.19+ or v22.12+)
+- npm package manager
 - OpenAI API key (for AI functionality)
 - NCBI API key (for GenBank integration)
 
